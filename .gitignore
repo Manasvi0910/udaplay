@@ -1,0 +1,9 @@
+.env
+chromadb/
+long_term_memory.json
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+venv/
+.venv/
