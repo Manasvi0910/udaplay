@@ -11,14 +11,14 @@ weak, keeps conversation state across queries in a session.
 - No lint/type-check/test suite configured — this is a notebook-based course project.
 
 ## Architecture
-- `games/00N.json` — 15 hand-curated real games (title, platform, year, publisher, developer, genre, description).
+- `games/00N.json` — 15 hand-curated real games (fields: `name`, `platform`, `genre`, `publisher`, `developer`, `year_of_release`, `description`).
 - `lib/vector_db.py` — `VectorStoreManager` wraps a persistent ChromaDB client (`chromadb/` dir, collection `udaplay`) with the OpenAI embedding function.
 - `lib/documents.py`, `lib/loaders.py` — `GameDocument` pydantic model + games/ JSON loader.
 - `lib/llm.py` — thin OpenAI chat-completion wrapper against the Vocareum-compatible base URL.
-- `lib/messages.py` — pydantic message types for the agent's conversation history.
-- `lib/tooling.py` — `@tool` decorator producing OpenAI function-calling schemas; the three tools (`retrieve_game`, `evaluate_retrieval`, `game_web_search`) live in `lib/agents.py`.
-- `lib/evaluation.py` — LLM-judge confidence scoring used by `evaluate_retrieval`.
-- `lib/state_machine.py` — explicit state machine (`RETRIEVE → EVALUATE → (WEB_SEARCH) → ANSWER`) driving the agent loop.
+- `lib/messages.py` — `TraceStep`/`AgentResponse` pydantic models for the agent's structured output and trace.
+- `lib/tooling.py` — `@tool` decorator producing OpenAI function-calling schemas, used by all three tools.
+- `lib/evaluation.py` — `evaluate_retrieval` tool (LLM-judge confidence scoring). `retrieve_game` and `game_web_search` are defined in `lib/agents.py`.
+- `lib/state_machine.py` — explicit state machine (`RETRIEVE → EVALUATE → (WEB_SEARCH) → ANSWER`) driving the agent loop. On `medium` confidence, `EVALUATE` routes to `WEB_SEARCH` but keeps citing the local hits too (`source="internal+web"`); `low`/insufficient drops them and answers from the web alone.
 - `lib/memory.py` — `ConversationMemory` (in-session) and optional `LongTermMemory` (JSON-file, stand-out extension) that caches web-search answers.
 - `lib/agents.py` — `UdaPlayAgent`, ties the state machine, tools, and memory together; `agent.run(query)` is the entry point used by notebook 2.
 - `Udaplay_01_starter_project.ipynb` — Part 1: load games/, embed, populate ChromaDB, demo semantic search.

@@ -37,7 +37,7 @@ def _make_game_web_search():
     def game_web_search(query: str, max_results: int = 3) -> list[dict]:
         response = client.search(query=f"video game: {query}", max_results=max_results, search_depth="basic")
         return [
-            {"title": item.get("title", ""), "url": item.get("url", ""), "content": item.get("content", "")[:600]}
+            {"title": item.get("title", ""), "url": item.get("url", ""), "content": (item.get("content") or "")[:600]}
             for item in response.get("results", [])
         ]
 
@@ -83,7 +83,8 @@ class UdaPlayAgent:
             "If it is already standalone, return it unchanged. Reply with only the rewritten question."
         )
         response = chat(messages=[{"role": "user", "content": prompt}], model=self.model, temperature=0)
-        return response.choices[0].message.content.strip()
+        content = response.choices[0].message.content
+        return content.strip() if content else query
 
     # -- state machine -----------------------------------------------------
     def _build_state_machine(self) -> StateMachine:
@@ -105,7 +106,7 @@ class UdaPlayAgent:
         @sm.on(AgentState.EVALUATE)
         def _evaluate(ctx: dict) -> AgentState:
             context_text = _hits_to_context(ctx["hits"])
-            verdict = self.evaluate_retrieval(ctx["standalone_query"], context_text)
+            verdict = self.evaluate_retrieval(ctx["standalone_query"], context_text, self.model)
             ctx["verdict"] = verdict
             ctx["trace"].append(
                 TraceStep(
@@ -114,15 +115,18 @@ class UdaPlayAgent:
                     data=verdict,
                 )
             )
-            if verdict.get("sufficient") and verdict.get("confidence") in ("high", "medium"):
+            if verdict.get("sufficient") and verdict.get("confidence") == "high":
                 ctx["source"] = "internal"
                 return AgentState.ANSWER
+            # "medium" means the local hits are relevant but likely incomplete — still
+            # worth citing, so combine them with a web search instead of discarding them.
+            ctx["combine_local"] = verdict.get("sufficient") and verdict.get("confidence") == "medium"
             return AgentState.WEB_SEARCH
 
         @sm.on(AgentState.WEB_SEARCH)
         def _web_search(ctx: dict) -> AgentState:
             cached = self.long_term_memory.get(ctx["standalone_query"]) if self.long_term_memory else None
-            if cached:
+            if cached and "web_hits" in cached:
                 ctx["web_hits"] = cached["web_hits"]
                 ctx["trace"].append(
                     TraceStep(
@@ -143,17 +147,18 @@ class UdaPlayAgent:
                 )
                 if self.long_term_memory:
                     self.long_term_memory.set(ctx["standalone_query"], {"web_hits": web_hits})
-            # evaluate_retrieval already judged the local hits insufficient/irrelevant for
-            # this query, so the answer is composed from web results only — including the
-            # local hits here would misattribute an irrelevant nearest-neighbor as a source.
-            ctx["source"] = "web"
+            # If evaluate_retrieval judged the local hits merely "medium" (relevant but
+            # incomplete), keep citing them alongside the web results. Otherwise they were
+            # judged insufficient/irrelevant, so the answer is web-only — citing them would
+            # misattribute an irrelevant nearest-neighbor as a source.
+            ctx["source"] = "internal+web" if ctx.get("combine_local") else "web"
             return AgentState.ANSWER
 
         @sm.on(AgentState.ANSWER)
         def _answer(ctx: dict) -> AgentState:
             context_parts = []
             citations = []
-            if ctx["source"] == "internal" and ctx.get("hits"):
+            if ctx["source"] in ("internal", "internal+web") and ctx.get("hits"):
                 context_parts.extend(f"[Local DB] {h['document']}" for h in ctx["hits"])
                 citations.append("Local UdaPlay game database (ChromaDB 'udaplay' collection)")
             if ctx.get("web_hits"):
@@ -169,7 +174,8 @@ class UdaPlayAgent:
                 model=self.model,
                 temperature=0.2,
             )
-            ctx["answer"] = response.choices[0].message.content.strip()
+            content = response.choices[0].message.content
+            ctx["answer"] = content.strip() if content else "I wasn't able to generate an answer for this question."
             ctx["citations"] = citations
             ctx["trace"].append(
                 TraceStep(state="ANSWER", detail="Composed the final answer from the available context.", data={"citations": citations})

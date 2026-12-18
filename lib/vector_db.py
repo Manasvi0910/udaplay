@@ -30,6 +30,8 @@ class VectorStoreManager:
 
     def add_games(self, games: list[GameDocument]) -> None:
         """Upsert so re-running the notebook doesn't fail on duplicate ids."""
+        if not games:
+            return
         self.collection.upsert(
             ids=[g.id for g in games],
             documents=[g.to_text() for g in games],
@@ -38,13 +40,11 @@ class VectorStoreManager:
 
     def query(self, query_text: str, n_results: int = 3) -> list[dict]:
         results = self.collection.query(query_texts=[query_text], n_results=n_results)
-        ids = results["ids"][0]
-        docs = results["documents"][0]
-        metas = results["metadatas"][0]
-        dists = results["distances"][0]
         return [
-            {"id": ids[i], "document": docs[i], "metadata": metas[i], "distance": dists[i]}
-            for i in range(len(ids))
+            {"id": id_, "document": doc, "metadata": meta, "distance": dist}
+            for id_, doc, meta, dist in zip(
+                results["ids"][0], results["documents"][0], results["metadatas"][0], results["distances"][0]
+            )
         ]
 
     def count(self) -> int:

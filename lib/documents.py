@@ -22,11 +22,4 @@ class GameDocument(BaseModel):
         )
 
     def to_metadata(self) -> dict:
-        return {
-            "name": self.name,
-            "platform": self.platform,
-            "genre": self.genre,
-            "publisher": self.publisher,
-            "developer": self.developer,
-            "year_of_release": self.year_of_release,
-        }
+        return self.model_dump(exclude={"id", "description"})

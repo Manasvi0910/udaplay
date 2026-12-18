@@ -27,11 +27,17 @@ class LongTermMemory:
 
     def __init__(self, path: str = "long_term_memory.json"):
         self.path = Path(path)
-        self.store: dict[str, Any] = json.loads(self.path.read_text()) if self.path.exists() else {}
+        self.store: dict[str, Any] = {}
+        if self.path.exists():
+            try:
+                self.store = json.loads(self.path.read_text())
+            except json.JSONDecodeError:
+                self.store = {}
 
     def get(self, query: str) -> dict | None:
         return self.store.get(query.strip().lower())
 
     def set(self, query: str, record: dict) -> None:
         self.store[query.strip().lower()] = record
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(self.store, indent=2))

@@ -1,6 +1,8 @@
 import json
 
-from .llm import chat
+from openai import OpenAIError
+
+from .llm import DEFAULT_MODEL, chat
 from .tooling import tool
 
 EVAL_SYSTEM_PROMPT = """You are a strict evaluator for a video-game question-answering system.
@@ -21,6 +23,8 @@ def _parse_verdict(raw: str) -> dict:
     try:
         verdict = json.loads(raw)
     except json.JSONDecodeError:
+        verdict = None
+    if not isinstance(verdict, dict):
         return {"sufficient": False, "confidence": "low", "reason": "Evaluator output could not be parsed."}
     verdict.setdefault("sufficient", False)
     verdict.setdefault("confidence", "low")
@@ -35,15 +39,21 @@ def _parse_verdict(raw: str) -> dict:
         "user's question, or whether a web search fallback is needed."
     ),
 )
-def evaluate_retrieval(query: str, retrieved_context: str) -> dict:
+def evaluate_retrieval(query: str, retrieved_context: str, model: str = DEFAULT_MODEL) -> dict:
     if not retrieved_context.strip():
         return {"sufficient": False, "confidence": "low", "reason": "No documents were retrieved."}
 
-    response = chat(
-        messages=[
-            {"role": "system", "content": EVAL_SYSTEM_PROMPT},
-            {"role": "user", "content": f"Question: {query}\n\nRetrieved context:\n{retrieved_context}"},
-        ],
-        temperature=0,
-    )
+    try:
+        response = chat(
+            messages=[
+                {"role": "system", "content": EVAL_SYSTEM_PROMPT},
+                {"role": "user", "content": f"Question: {query}\n\nRetrieved context:\n{retrieved_context}"},
+            ],
+            model=model,
+            temperature=0,
+        )
+    except OpenAIError:
+        # Fail safe: if the judge call itself errors (rate limit, timeout, ...), treat the
+        # retrieval as insufficient so the agent falls back to web search instead of crashing.
+        return {"sufficient": False, "confidence": "low", "reason": "The evaluator LLM call failed."}
     return _parse_verdict(response.choices[0].message.content)
